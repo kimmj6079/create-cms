@@ -1,0 +1,88 @@
+---
+name: 00.프로젝트관리:slack-연동
+description: 개발PM Slack 연동 — 공용 워크스페이스의 "개발PM" 앱으로 프로젝트 비공개 채널 #prj-{약어}-{프로젝트명}을 만들고, 이 PC의 Slack 브리지(채널 → 프로젝트 폴더 매핑)에 등록해 Slack에서 개발PM에게 업무를 지시하고 보고를 받게 한다. 초기프로젝트생성이 선택 단계로 호출하며, 그때 못 했으면 나중에 단독으로 실행한다("슬랙 연동해줘", "슬랙 채널 만들어줘", "브리지 설정"). PC 최초 1회는 Slack 앱 생성·토큰 입력 안내까지 한다.
+---
+
+# 개발PM Slack 연동
+
+```
+Slack #prj-{약어}-{프로젝트명} ──(Socket Mode, PC → Slack 연결만)──▶ PC 브리지 ──▶ claude -p --agent 00.개발PM-에이전트
+        스레드 답글 ◀─────────────────────────────────────────────── 결과·질문·완료 보고   (프로젝트 폴더에서 실행)
+```
+
+- **브리지**: PC에 상주하는 Node 프로그램 1개(`scripts/slack/bridge.js`). 포트를 열지 않는다. 이 PC의 여러 프로젝트를 채널ID로 구분해 담당하고, PC 전체에서 한 번에 업무 1건만 실행한다(8080·Tomcat 공유).
+- **설정 위치**: 저장소가 아니라 PC 홈 `~/.cms-pm-bridge/`(`config.json` 토큰·허용 사용자·채널 매핑, `state.json` 스레드↔세션). 토큰을 커밋하지 않기 위해서이며, 프로젝트 저장소에는 Slack 정보를 아무것도 남기지 않는다.
+- **Slack에서 하는 일**: 새 메시지 = 새 업무, 스레드 답장 = 같은 세션 이어서(게이트 답변 포함), `상태` = 진행대장 요약, `중단` = 실행 중지.
+- **Slack에서 안 되는 일**: `-p` 실행이라 hook의 `ask`(DB 쓰기·배포·되돌릴 수 없는 git)가 **자동 거부**된다(2026-10-16 실측). 그래서 Slack에서는 실DB 변경·실배포가 일어나지 않고, 브리지가 거부 목록을 스레드에 알린다 — 그 작업은 PC 터미널 `개발PM`으로 이어서 한다.
+
+## 입력
+
+`$ARGUMENTS`
+
+- `{프로젝트명}|{영문약어}` — 초기프로젝트생성 5-1단계가 넘기는 형식. 그대로 쓴다.
+- 비어 있으면(단독 실행) 프로젝트명·약어를 한 번에 묻는다. `globals.properties`·`project-runtime.json`·Notion 등에서 이미 알 수 있으면 제안값으로 보여 준다.
+- 프로젝트 폴더는 **현재 작업 디렉토리**(저장소 루트)다.
+
+스크립트 경로(아래 `$S`)는 저장소 루트 기준 `.claude/commands/00.프로젝트관리/scripts/slack`이다.
+
+## 1단계 — PC 설정 확인
+
+```bash
+node ".claude/commands/00.프로젝트관리/scripts/slack/slack_setup.js" check
+```
+
+`ready: true`면 3단계로 간다. 아니면 2단계.
+
+## 2단계 — PC 최초 1회: Slack 앱 생성 + 토큰 저장
+
+사람이 해야 하는 일이라 아래 안내를 그대로 보여 주고, 값을 받는다(일반 질문 — 토큰은 자유 텍스트).
+
+1. https://api.slack.com/apps → **Create New App → From a manifest** → 공용 워크스페이스 선택 → `$S/slack-app-manifest.json` 내용을 붙여 넣기 → Create
+   (비공개 채널 생성·읽기·쓰기 권한과 Socket Mode가 미리 들어 있다)
+2. **Basic Information → App-Level Tokens → Generate** — scope `connections:write` → `xapp-…` 토큰 복사
+3. **Install App → Install to Workspace** → `xoxb-…` Bot User OAuth Token 복사 (워크스페이스 관리자 승인이 필요한 조직이면 승인 후)
+4. 명령을 허용할 사람의 **Slack 멤버 ID**(프로필 → ⋮ → 멤버 ID 복사, `U…`) — 여러 명이면 쉼표
+
+받은 값으로 저장한다(토큰은 화면·보고에 다시 출력하지 않는다):
+
+```bash
+node ".claude/commands/00.프로젝트관리/scripts/slack/slack_setup.js" config --app-token "xapp-…" --bot-token "xoxb-…" --users "U…,U…"
+```
+
+`auth.test` 실패(`invalid_auth` 등)면 토큰을 다시 받는다. 사내망에서 `fetch failed`면 Slack 차단 가능성이 있다 — 중단하고 "Slack 연동 보류(네트워크)"로 보고한다.
+
+## 3단계 — 채널 생성 + 매핑 등록
+
+```bash
+node ".claude/commands/00.프로젝트관리/scripts/slack/slack_setup.js" channel --abbr "{약어}" --name "{프로젝트명}" --path "."
+```
+
+- 이름은 `prj-{약어}-{프로젝트명}`(소문자, 공백·기호는 `-`, 80자 이하)을 **비공개 채널**로 만든다. Slack이 이름을 거부하면(`invalid_name*` — 공식 API 문서상 영문 소문자·숫자·`-`·`_`만 보장) `prj-{약어}`로 만들고 프로젝트명은 채널 설명에 들어간다. 결과의 `notes`를 그대로 보고한다.
+- 같은 이름이 이미 있고 봇이 멤버면 재사용한다(다시 실행해도 안전). 같은 폴더의 이전 매핑은 새 채널로 바뀐다.
+- 허용 사용자를 채널에 초대한다. 브리지는 이름이 아니라 **채널ID**로 프로젝트를 찾으므로, 나중에 Slack에서 채널 이름을 바꿔도 연동은 유지된다.
+
+## 4단계 — 브리지 설치·실행
+
+```bash
+node ".claude/commands/00.프로젝트관리/scripts/slack/slack_setup.js" install
+```
+
+브리지 파일을 `~/.cms-pm-bridge/`로 복사한다(템플릿이 갱신되면 다시 실행해 덮어쓴다). 실행 중인 브리지가 이미 있으면 새 채널은 다음 메시지부터 자동 인식되므로 재시작하지 않는다. 브리지가 없으면 사람에게 아래 명령을 안내한다 — **이 세션에서 띄우지 않는다**(세션 종료와 함께 죽거나 셸이 묶인다):
+
+```powershell
+# 창 없이 실행 (로그: ~/.cms-pm-bridge/bridge.log)
+Start-Process node -ArgumentList "`"$env:USERPROFILE\.cms-pm-bridge\bridge.js`"" -WindowStyle Hidden
+# 로그인 시 자동 실행(선택)
+Register-ScheduledTask -TaskName "개발PM-Slack브리지" -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Action (New-ScheduledTaskAction -Execute (Get-Command node).Source -Argument "`"$env:USERPROFILE\.cms-pm-bridge\bridge.js`"")
+```
+
+- 브리지는 이 PC 안에서 잠금 파일로 1개만 뜬다. **다른 PC·사내 개발서버에서 같은 앱으로 브리지를 띄우면 메시지가 무작위로 나뉜다** — 옮길 때는 이쪽 브리지를 끄고(`Stop-Process`, 예약 작업 해제) 새 머신에서 1~4단계를 다시 한다(매핑 경로가 바뀐다).
+- 업무 1건 최대 실행 시간은 기본 6시간(`CMS_PM_MAX_RUN_MIN`).
+
+## 5단계 — 결과 보고
+
+- 워크스페이스, 채널 `#{실제 이름}`(ID), 연결된 프로젝트 폴더, 허용 사용자 수, `notes`
+- 브리지 상태(실행 중 / 실행 명령 안내)
+- 사용법 한 줄: "채널에 업무 지시 → 개발PM이 스레드로 질문·보고 / 답은 스레드 답장 / `상태` / `중단`. DB 반영·실배포는 Slack에서 실행되지 않으며 PC 터미널 `개발PM`으로 이어서 한다."
+
+실패해도 프로젝트 생성 흐름을 막지 않는다 — 초기프로젝트생성에서 호출됐으면 실패 사유와 "나중에 `/slack-연동`으로 다시 실행"을 반환한다.

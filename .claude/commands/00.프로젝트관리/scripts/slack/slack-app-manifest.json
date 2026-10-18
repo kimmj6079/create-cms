@@ -1,0 +1,36 @@
+{
+  "display_information": {
+    "name": "개발PM",
+    "description": "CMS 프로젝트 채널에서 개발PM(Claude Code)에게 업무를 지시하고 보고를 받는 봇"
+  },
+  "features": {
+    "bot_user": {
+      "display_name": "개발PM",
+      "always_online": true
+    }
+  },
+  "oauth_config": {
+    "scopes": {
+      "bot": [
+        "groups:write",
+        "groups:read",
+        "groups:history",
+        "channels:read",
+        "chat:write"
+      ]
+    }
+  },
+  "settings": {
+    "event_subscriptions": {
+      "bot_events": [
+        "message.groups"
+      ]
+    },
+    "interactivity": {
+      "is_enabled": false
+    },
+    "org_deploy_enabled": false,
+    "socket_mode_enabled": true,
+    "token_rotation_enabled": false
+  }
+}
