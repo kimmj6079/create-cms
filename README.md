@@ -36,10 +36,11 @@ Notion 프로젝트까지 만들려면 PC 홈 `~/.cms-notion/notion-config.json`
 ## 2. 새 프로젝트 만들기
 
 ```powershell
-git clone https://github.com/kimmj6079/create-cms.git D:\my-cms
+# {새 프로젝트 폴더} 는 프로젝트마다 정한다(예: D:\safety-cms). 아직 없는 폴더여야 한다
+git clone https://github.com/kimmj6079/create-cms.git {새 프로젝트 폴더}
 ```
 
-`D:\my-cms`에서 Claude Code 를 열고 실행합니다.
+그 폴더에서 Claude Code 를 열고 실행합니다(스킬은 실행한 폴더를 새 프로젝트로 만든다 — 경로는 어디든 된다).
 
 ```
 /00.프로젝트관리:초기프로젝트생성 프로젝트명
