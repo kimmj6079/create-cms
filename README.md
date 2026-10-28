@@ -46,7 +46,7 @@ git clone https://github.com/kimmj6079/create-cms.git {새 프로젝트 폴더}
 /00.프로젝트관리:초기프로젝트생성 프로젝트명
 ```
 
-스킬이 런타임 조합(①SSR Boot ②SSR 전자정부 ③분리형+React ④분리형+Vue ⑤Python+React ⑥Python+Vue), 영문약어,
+스킬이 런타임 조합(①SSR Boot ②SSR 전자정부 ③분리형+React ④분리형+Vue ⑤Python+React ⑥Python+Vue ⑦SSR Thymeleaf), 영문약어,
 DB 접속정보, 형상관리 URL 을 차례로 묻습니다. 이 폴더의 `.git`(create-cms 이력)은 스킬이 지우고 새 저장소로 다시 연결합니다.
 
 **끝나면 Claude Code 를 재시작하세요.** 이 세션은 씨앗 상태로 떴기 때문에, 받아 온 hook·에이전트·Playwright MCP 는
