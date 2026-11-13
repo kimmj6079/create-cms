@@ -13,6 +13,7 @@ Slack #prj-{약어}-{프로젝트명} ──(Socket Mode, PC → Slack 연결만
 - **브리지**: PC에 상주하는 Node 프로그램 1개(`scripts/slack/bridge.js`). 포트를 열지 않는다. 이 PC의 여러 프로젝트를 채널ID로 구분해 담당하고, PC 전체에서 한 번에 업무 1건만 실행한다(8080·Tomcat 공유).
 - **설정 위치**: 저장소가 아니라 PC 홈 `~/.cms-pm-bridge/`(`config.json` 토큰·허용 사용자·채널 매핑, `state.json` 스레드↔세션). 토큰을 커밋하지 않기 위해서이며, 프로젝트 저장소에는 Slack 정보를 아무것도 남기지 않는다.
 - **Slack에서 하는 일**: 새 메시지 = 새 업무, 스레드 답장 = 같은 세션 이어서(게이트 답변 포함), `상태` = 진행대장 요약, `중단` = 실행 중지.
+- **파일 주고받기**: 메시지에 파일(`.pptx` 등)을 첨부하면 브리지가 프로젝트 `doc/00.관리/PM/slack/{스레드ts}/받은파일/`에 내려받아 경로를 PM에게 넘긴다. 작업이 끝나면 PM이 같은 폴더 `보낼파일.txt`에 적은 결과 파일(프로젝트 폴더 안만)을 브리지가 같은 스레드에 올린다 — Slack에서 바로 내려받는다. 앱 권한 `files:read`·`files:write`가 필요하다.
 - **Slack에서 안 되는 일**: `-p` 실행이라 hook의 `ask`(DB 쓰기·배포·되돌릴 수 없는 git)가 **자동 거부**된다(2026-10-16 실측). 그래서 Slack에서는 실DB 변경·실배포가 일어나지 않고, 브리지가 거부 목록을 스레드에 알린다 — 그 작업은 PC 터미널 `개발PM`으로 이어서 한다.
 
 ## 입력
@@ -31,14 +32,15 @@ Slack #prj-{약어}-{프로젝트명} ──(Socket Mode, PC → Slack 연결만
 node ".claude/commands/00.프로젝트관리/scripts/slack/slack_setup.js" check
 ```
 
-`ready: true`면 3단계로 간다. 아니면 2단계.
+`ready: true`면 3단계로 간다. 아니면 2단계 — 단 저장소에 `doc/05.운영/053.Slack/slack-tokens.json`(토큰 보관 파일, 골격에는 안 들어감)이 있으면 앱을 새로 만들지 않고 `node "$S/slack_setup.js" config --from "doc/05.운영/053.Slack/slack-tokens.json"`으로 저장한 뒤 다시 확인한다.
 
 ## 2단계 — PC 최초 1회: Slack 앱 생성 + 토큰 저장
 
 사람이 해야 하는 일이라 아래 안내를 그대로 보여 주고, 값을 받는다(일반 질문 — 토큰은 자유 텍스트).
 
 1. https://api.slack.com/apps → **Create New App → From a manifest** → 공용 워크스페이스 선택 → `$S/slack-app-manifest.json` 내용을 붙여 넣기 → Create
-   (비공개 채널 생성·읽기·쓰기 권한과 Socket Mode가 미리 들어 있다)
+   (비공개 채널 생성·읽기·쓰기, 파일 받기·올리기(`files:read`·`files:write`) 권한과 Socket Mode가 미리 들어 있다)
+   - **이미 만든 앱**(2026-10-29 이전 매니페스트)은 **OAuth & Permissions → Bot Token Scopes**에 `files:read`·`files:write`를 추가하고 **Reinstall to Workspace** 한다. 봇 토큰은 그대로라 `config`를 다시 할 필요 없고, 4단계 `install`로 브리지를 갱신한 뒤 브리지를 재시작한다. 권한이 없으면 첨부 메시지에 브리지가 이 안내를 답한다.
 2. **Basic Information → App-Level Tokens → Generate** — scope `connections:write` → `xapp-…` 토큰 복사
 3. **Install App → Install to Workspace** → `xoxb-…` Bot User OAuth Token 복사 (워크스페이스 관리자 승인이 필요한 조직이면 승인 후)
 4. 명령을 허용할 사람의 **Slack 멤버 ID**(프로필 → ⋮ → 멤버 ID 복사, `U…`) — 여러 명이면 쉼표
@@ -84,6 +86,6 @@ Register-ScheduledTask -TaskName "개발PM-Slack브리지" -Trigger (New-Schedul
 
 - 워크스페이스, 채널 `#{실제 이름}`(ID), 연결된 프로젝트 폴더, 허용 사용자 수, `notes`
 - 브리지 상태(실행 중 / 실행 명령 안내)
-- 사용법 한 줄: "채널에 업무 지시 → 개발PM이 스레드로 질문·보고 / 답은 스레드 답장 / `상태` / `중단`. 실배포와 로컬 외 DB 반영은 Slack에서 실행되지 않으며 PC 터미널 `개발PM`으로 이어서 한다(로컬 개발 DB는 CLAUDE.md '로컬 DB 자동 반영과 백업' 조건이면 백업 후 자동 반영)."
+- 사용법 한 줄: "채널에 업무 지시(파일 첨부 가능, 결과 파일은 스레드에 올라옴) → 개발PM이 스레드로 질문·보고 / 답은 스레드 답장 / `상태` / `중단`. 실배포와 로컬 외 DB 반영은 Slack에서 실행되지 않으며 PC 터미널 `개발PM`으로 이어서 한다(로컬 개발 DB는 CLAUDE.md '로컬 DB 자동 반영과 백업' 조건이면 백업 후 자동 반영)."
 
 실패해도 프로젝트 생성 흐름을 막지 않는다 — 초기프로젝트생성에서 호출됐으면 실패 사유와 "나중에 `/slack-연동`으로 다시 실행"을 반환한다.

@@ -5,7 +5,7 @@
   },
   "features": {
     "bot_user": {
-      "display_name": "개발PM",
+      "display_name": "devpm",
       "always_online": true
     }
   },
@@ -16,7 +16,9 @@
         "groups:read",
         "groups:history",
         "channels:read",
-        "chat:write"
+        "chat:write",
+        "files:read",
+        "files:write"
       ]
     }
   },

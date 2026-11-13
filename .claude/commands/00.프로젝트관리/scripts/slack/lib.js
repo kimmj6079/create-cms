@@ -58,4 +58,20 @@ async function slack(token, method, body) {
   return data;
 }
 
-module.exports = { HOME, CONFIG_FILE, STATE_FILE, LOG_FILE, loadConfig, saveConfig, loadState, saveState, log, slack };
+// JSON 본문을 받지 않는 메서드(files.getUploadURLExternal 등)용 — form-urlencoded 로 보낸다
+async function slackForm(token, method, params) {
+  const res = await fetch(`https://slack.com/api/${method}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(params).toString(),
+  });
+  const data = await res.json();
+  if (!data.ok) {
+    const err = new Error(`${method} 실패: ${data.error}`);
+    err.slackError = data.error;
+    throw err;
+  }
+  return data;
+}
+
+module.exports = { HOME, CONFIG_FILE, STATE_FILE, LOG_FILE, loadConfig, saveConfig, loadState, saveState, log, slack, slackForm };

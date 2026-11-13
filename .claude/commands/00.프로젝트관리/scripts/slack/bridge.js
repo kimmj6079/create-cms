@@ -10,22 +10,28 @@
 // - PC 전체에서 한 번에 1건만 실행한다(8080·Tomcat·빌드를 프로젝트끼리 공유).
 // - -p 모드라 hook 의 ask(DB 쓰기·배포·되돌릴 수 없는 git)는 자동 거부된다 → permission_denials 를 스레드에 알린다.
 // - 꺼져 있던 동안 온 메시지는 실행하지 않고, 시작할 때 채널에 건수만 알린다.
+// - 첨부 파일은 프로젝트의 doc/00.관리/PM/slack/{스레드ts}/받은파일/ 에 내려받아 경로를 프롬프트에 넣고,
+//   실행이 끝나면 같은 폴더의 보낼파일.txt 에 적힌 파일(프로젝트 안 경로만)을 스레드에 올린 뒤 목록을 지운다.
+//   PM 은 Bash 가 없어 파일을 복사할 수 없지만 doc/00.관리/PM/ 아래 목록은 쓸 수 있으므로 "경로 목록" 방식이다.
 // - 같은 Slack 앱에 브리지가 두 개 붙으면 이벤트가 나뉘므로 PC 안에서는 잠금 파일로 1개만 띄운다
 //   (다른 PC·서버와의 중복은 막지 못한다 — 서버로 옮기면 PC 쪽 브리지를 끈다).
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { HOME, loadConfig, loadState, saveState, log, slack } = require('./lib');
+const { HOME, loadConfig, loadState, saveState, log, slack, slackForm } = require('./lib');
 
 const AGENT = '00.개발PM-에이전트';
 const CLAUDE = process.env.CMS_PM_CLAUDE || 'claude';
 const MAX_RUN_MS = Number(process.env.CMS_PM_MAX_RUN_MIN || 360) * 60 * 1000; // 기본 6시간
 const CHUNK = 3500; // Slack 메시지 1건 권장 길이
 const LOCK = path.join(HOME, 'bridge.lock');
+const SLACK_DIR = 'doc/00.관리/PM/slack'; // 프로젝트 루트 기준 — PM 쓰기 범위(doc/00.관리/PM/) 안
+const MAX_FILE = 200 * 1024 * 1024;
+const SCOPE_HINT = 'Slack 앱에 files:read·files:write 권한이 없으면 OAuth & Permissions 에서 추가 후 Reinstall 하세요';
 
 let config = loadConfig();
 const state = loadState();
-const queue = [];          // { channel, threadTs, text, user }
+const queue = [];          // { channel, threadTs, text, user, attachments }
 let running = null;        // { job, child, startedAt }
 const seenEvents = new Set();
 
@@ -49,6 +55,57 @@ async function post(channel, threadTs, text) {
   }
 }
 const safePost = (c, t, x) => post(c, t, x).catch((e) => log('게시 실패', c, e.message));
+
+// ── 첨부 파일 받기·결과 파일 올리기 ─────────────────────────────────────
+const threadDir = (project, threadTs) => path.join(project.path, SLACK_DIR, threadTs);
+const rel = (project, abs) => path.relative(project.path, abs).split(path.sep).join('/');
+
+async function downloadFiles(project, threadTs, files) {
+  const dir = path.join(threadDir(project, threadTs), '받은파일');
+  fs.mkdirSync(dir, { recursive: true });
+  const saved = [];
+  for (let f of files) {
+    if (!f.url_private_download) f = (await slackForm(config.botToken, 'files.info', { file: f.id })).file; // 이벤트에 정보가 덜 온 경우
+    if (f.size > MAX_FILE) throw new Error(`${f.name} 이 너무 큽니다(${Math.round(f.size / 1048576)}MB)`);
+    const res = await fetch(f.url_private_download, { headers: { Authorization: `Bearer ${config.botToken}` } });
+    // 권한이 없으면 Slack 은 오류 대신 로그인 HTML 을 준다
+    if (!res.ok || /text\/html/.test(res.headers.get('content-type') || '')) throw new Error(`${f.name} 다운로드 실패(HTTP ${res.status}) — ${SCOPE_HINT}`);
+    const file = path.join(dir, path.basename(f.name || f.id).replace(/[\\/:*?"<>|]/g, '_'));
+    fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+    saved.push(rel(project, file));
+  }
+  return saved;
+}
+
+async function uploadFile(channel, threadTs, file) {
+  const buf = fs.readFileSync(file);
+  const name = path.basename(file);
+  const { upload_url, file_id } = await slackForm(config.botToken, 'files.getUploadURLExternal', { filename: name, length: String(buf.length) });
+  const res = await fetch(upload_url, { method: 'POST', body: buf });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  await slackForm(config.botToken, 'files.completeUploadExternal', { files: JSON.stringify([{ id: file_id, title: name }]), channel_id: channel, thread_ts: threadTs });
+}
+
+// 보낼파일.txt — 프로젝트 루트 기준 경로를 한 줄에 하나. 프로젝트 밖·없는 파일은 올리지 않고 알린다
+async function sendResultFiles(project, channel, threadTs) {
+  const list = path.join(threadDir(project, threadTs), '보낼파일.txt');
+  if (!fs.existsSync(list)) return;
+  const lines = fs.readFileSync(list, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/)
+    .map((l) => l.trim().replace(/^[-*]\s+/, '').replace(/^`|`$/g, '')).filter((l) => l && !l.startsWith('#'));
+  fs.unlinkSync(list); // 이어지는 턴에서 같은 파일을 다시 올리지 않게
+  const problems = [];
+  for (const l of lines) {
+    const abs = path.resolve(project.path, l);
+    const r = path.relative(project.path, abs);
+    if (r.startsWith('..') || path.isAbsolute(r)) { problems.push(`${l}: 프로젝트 폴더 밖`); continue; }
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) { problems.push(`${l}: 파일 없음`); continue; }
+    if (fs.statSync(abs).size > MAX_FILE) { problems.push(`${l}: 너무 큼`); continue; }
+    try { await uploadFile(channel, threadTs, abs); log('파일 올림', project.name, l); } catch (e) {
+      problems.push(`${l}: 업로드 실패(${e.slackError || e.message})${e.slackError === 'missing_scope' ? ' — ' + SCOPE_HINT : ''}`);
+    }
+  }
+  if (problems.length) await safePost(channel, threadTs, `⚠ 결과 파일 일부를 올리지 못했습니다\n${problems.map((p) => '• ' + p).join('\n')}`);
+}
 
 // ── "상태" — 진행대장 머리 줄 요약 ────────────────────────────────────────
 function ledgerStatus(projectPath) {
@@ -90,7 +147,10 @@ function pump() {
   const sessionId = state.threads[key] && state.threads[key].sessionId;
   const args = ['-p', '--agent', AGENT, '--output-format', 'json'];
   if (sessionId) args.push('--resume', sessionId);
-  const prompt = `[Slack 모드] 보낸 사람 <@${job.user}>\n\n${job.text}`;
+  const outList = `${SLACK_DIR}/${job.threadTs}/보낼파일.txt`;
+  const prompt = `[Slack 모드] 보낸 사람 <@${job.user}>\n\n${job.text || '(본문 없음 — 파일만 첨부)'}`
+    + (job.attachments.length ? `\n\n[첨부 파일] 브리지가 프로젝트 루트 기준 아래 경로에 저장했다:\n${job.attachments.map((a) => '- ' + a).join('\n')}` : '')
+    + `\n\n[결과 파일] Slack 으로 돌려보낼 파일이 있으면 프로젝트 루트 기준 경로를 한 줄에 하나씩 ${outList} 에 적고 턴을 끝낸다 — 브리지가 이 스레드에 올린다.`;
 
   log('실행', project.name, sessionId ? `resume ${sessionId}` : '새 세션', JSON.stringify(job.text.slice(0, 80)));
   let child;
@@ -128,13 +188,14 @@ function pump() {
     }
     log('종료', project.name, `code=${code}`, r ? `cost=$${(r.total_cost_usd || 0).toFixed(2)}` : '');
     await safePost(job.channel, job.threadTs, msg);
+    await sendResultFiles(project, job.channel, job.threadTs).catch((e) => log('결과 파일 처리 실패', e.message));
     pump();
   });
 }
 
 // ── 이벤트 처리 ──────────────────────────────────────────────────────────
 async function onMessage(ev) {
-  if (ev.type !== 'message' || ev.subtype || ev.bot_id || !ev.user) return; // 수정·삭제·봇 메시지 제외
+  if (ev.type !== 'message' || (ev.subtype && ev.subtype !== 'file_share') || ev.bot_id || !ev.user) return; // 수정·삭제·봇 메시지 제외(파일 첨부는 받는다)
   config = loadConfig(); // 채널이 새로 등록됐을 수 있다
   if (!config.projects[ev.channel]) return;
   state.lastSeen[ev.channel] = ev.ts; saveState(state);
@@ -144,10 +205,11 @@ async function onMessage(ev) {
     return safePost(ev.channel, threadTs, `🚫 <@${ev.user}> 님은 개발PM 명령 허용 목록에 없습니다.`);
   }
   const text = (ev.text || '').replace(/<@[A-Z0-9]+>/g, '').trim();
-  if (!text) return;
+  const files = ev.files || [];
+  if (!text && !files.length) return;
 
-  if (/^(상태|status)$/i.test(text)) return safePost(ev.channel, threadTs, statusText(ev.channel));
-  if (/^(중단|stop)$/i.test(text)) {
+  if (!files.length && /^(상태|status)$/i.test(text)) return safePost(ev.channel, threadTs, statusText(ev.channel));
+  if (!files.length && /^(중단|stop)$/i.test(text)) {
     if (running && running.job.channel === ev.channel) { running.stopped = true; running.child.kill(); return; }
     const before = queue.length;
     for (let i = queue.length - 1; i >= 0; i--) if (queue[i].channel === ev.channel && queue[i].threadTs === threadTs) queue.splice(i, 1);
@@ -156,7 +218,14 @@ async function onMessage(ev) {
   if (running && running.job.channel === ev.channel && running.job.threadTs === threadTs) {
     return safePost(ev.channel, threadTs, '⏳ 이 스레드 업무가 아직 실행 중입니다. 끝난 뒤 답장해 주세요("중단"으로 멈출 수 있습니다).');
   }
-  enqueue({ channel: ev.channel, threadTs, text, user: ev.user });
+  let attachments = [];
+  if (files.length) {
+    try { attachments = await downloadFiles(config.projects[ev.channel], threadTs, files); } catch (e) {
+      log('첨부 다운로드 실패', e.slackError || e.message);
+      return safePost(ev.channel, threadTs, `❌ 첨부 파일을 받지 못해 실행하지 않았습니다: ${e.slackError === 'missing_scope' ? SCOPE_HINT : e.message}`);
+    }
+  }
+  enqueue({ channel: ev.channel, threadTs, text, user: ev.user, attachments });
 }
 
 // 시작 시 — 꺼져 있던 동안 온 메시지는 실행하지 않고 건수만 알린다
@@ -166,7 +235,7 @@ async function reportMissed() {
     if (!oldest) { state.lastSeen[ch] = String(Date.now() / 1000); continue; }
     try {
       const r = await slack(config.botToken, 'conversations.history', { channel: ch, oldest, limit: 100 });
-      const missed = r.messages.filter((m) => !m.subtype && !m.bot_id && config.allowedUsers.includes(m.user));
+      const missed = r.messages.filter((m) => (!m.subtype || m.subtype === 'file_share') && !m.bot_id && config.allowedUsers.includes(m.user));
       if (missed.length) {
         await post(ch, undefined, `🔌 브리지가 꺼져 있던 동안 온 메시지 ${missed.length}건은 실행하지 않았습니다. 필요하면 다시 보내 주세요.`);
         state.lastSeen[ch] = missed[0].ts;
