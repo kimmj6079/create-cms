@@ -6,12 +6,12 @@
 //       PC 설정(토큰·허용 사용자) 상태를 JSON 으로 출력. 토큰 값은 출력하지 않는다
 //   node slack_setup.js config --app-token xapp-… --bot-token xoxb-… --users U111,U222
 //       토큰·허용 사용자를 PC 설정에 저장하고 auth.test 로 봇 토큰을 검증
-//   node slack_setup.js config --from doc/05.운영/053.Slack/slack-tokens.json
+//   node slack_setup.js config --from doc/07.운영/073.Slack/slack-tokens.json
 //       저장소에 보관한 토큰 파일로 같은 일을 한다(다른 PC 설정용)
 //   node slack_setup.js channel --abbr evnt --name "행사관리" --path "."   (프로젝트 폴더에서 실행 — 절대경로로 바꿔 매핑에 저장)
 //       비공개 채널 prj-{약어}-{프로젝트명} 생성(거부되면 prj-{약어}) → 설명 → 허용 사용자 초대 → 매핑 등록
 //   node slack_setup.js add-user --id U333 [--name "홍길동"] [--note "행사관리 담당"]   (저장소 루트에서 실행)
-//       허용 사용자 1명 추가 — PC 설정 + doc/05.운영/053.Slack/ 토큰 파일·README 명단(있으면) + 모든 프로젝트 채널 초대
+//       허용 사용자 1명 추가 — PC 설정 + doc/07.운영/073.Slack/ 토큰 파일·README 명단(있으면) + 모든 프로젝트 채널 초대
 //   node slack_setup.js install
 //       브리지 파일(bridge.js·lib.js)을 PC 설정 폴더로 복사(갱신)
 const fs = require('fs');
@@ -50,7 +50,7 @@ async function check() {
 async function config() {
   const o = args();
   const c = loadConfig();
-  if (o.from) { // 저장소에 보관한 토큰 파일(doc/05.운영/053.Slack/slack-tokens.json)에서 가져온다
+  if (o.from) { // 저장소에 보관한 토큰 파일(doc/07.운영/073.Slack/slack-tokens.json)에서 가져온다
     const f = JSON.parse(fs.readFileSync(o.from, 'utf8').replace(/^﻿/, ''));
     o['app-token'] = o['app-token'] || f.appToken;
     o['bot-token'] = o['bot-token'] || f.botToken;
@@ -129,8 +129,8 @@ async function channel() {
 }
 
 // 허용 사용자 1명 추가 — PC 설정 + (있으면) 저장소 보관 파일·README 명단 + 등록된 모든 프로젝트 채널 초대
-const TOKENS_FILE = 'doc/05.운영/053.Slack/slack-tokens.json';
-const README_FILE = 'doc/05.운영/053.Slack/README.md';
+const TOKENS_FILE = 'doc/07.운영/073.Slack/slack-tokens.json';
+const README_FILE = 'doc/07.운영/073.Slack/README.md';
 
 async function addUser() {
   const o = args();

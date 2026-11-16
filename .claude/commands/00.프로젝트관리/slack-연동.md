@@ -32,7 +32,7 @@ Slack #prj-{약어}-{프로젝트명} ──(Socket Mode, PC → Slack 연결만
 node ".claude/commands/00.프로젝트관리/scripts/slack/slack_setup.js" check
 ```
 
-`ready: true`면 3단계로 간다. 아니면 2단계 — 단 저장소에 `doc/05.운영/053.Slack/slack-tokens.json`(토큰 보관 파일, 골격에는 안 들어감)이 있으면 앱을 새로 만들지 않고 `node "$S/slack_setup.js" config --from "doc/05.운영/053.Slack/slack-tokens.json"`으로 저장한 뒤 다시 확인한다.
+`ready: true`면 3단계로 간다. 아니면 2단계 — 단 저장소에 `doc/07.운영/073.Slack/slack-tokens.json`(토큰 보관 파일, 골격에는 안 들어감)이 있으면 앱을 새로 만들지 않고 `node "$S/slack_setup.js" config --from "doc/07.운영/073.Slack/slack-tokens.json"`으로 저장한 뒤 다시 확인한다.
 
 ## 2단계 — PC 최초 1회: Slack 앱 생성 + 토큰 저장
 

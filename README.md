@@ -15,7 +15,8 @@
 | [Claude Code](https://claude.com/claude-code) | 필수 |
 | JDK 21 · Maven · Node.js/npm · Python | 조합에 따라 필요(없으면 스킬이 경고만 하고 계속 진행) — 표는 생성 후 `guide/INSTALL.md` 1절 |
 | DB | 접속정보(호스트·포트·DB명·계정)를 미리 준비 |
-| 새 프로젝트용 **빈** Git/SVN 저장소 | 스킬이 URL 을 묻습니다(push 는 직접) |
+| 새 프로젝트용 저장소 | Git: 스킬이 GitHub 에 새로 만들거나(아래 `gh` 필요) 미리 만든 **빈** 저장소 URL 을 받아 초기 커밋을 push 까지 합니다 / SVN: 빈 저장소 URL(commit 은 직접) |
+| [GitHub CLI(`gh`)](https://cli.github.com) | 선택 — `gh auth login`까지 해 두면 GitHub 저장소를 자동으로 만듭니다. GitHub SSH 키가 등록돼 있으면 origin 을 SSH 주소로 겁니다. 없거나 GitHub API 가 막힌 망(사내망 등)이면 URL 입력으로 진행 |
 
 함께 쓰는 Claude Code 플러그인(터미널에서 — 설치 후 새 세션부터 적용):
 
@@ -47,7 +48,7 @@ git clone https://github.com/kimmj6079/create-cms.git {새 프로젝트 폴더}
 ```
 
 스킬이 런타임 조합(①SSR Boot ②SSR 전자정부 ③분리형+React ④분리형+Vue ⑤Python+React ⑥Python+Vue ⑦SSR Thymeleaf), 영문약어,
-DB 접속정보, 형상관리 URL 을 차례로 묻습니다. 이 폴더의 `.git`(create-cms 이력)은 스킬이 지우고 새 저장소로 다시 연결합니다.
+DB 접속정보, 형상관리(GitHub 새로 만들기 또는 URL)를 차례로 묻습니다. 이 폴더의 `.git`(create-cms 이력)은 스킬이 지우고 새 저장소로 다시 연결합니다.
 
 **끝나면 Claude Code 를 재시작하세요.** 이 세션은 씨앗 상태로 떴기 때문에, 받아 온 hook·에이전트·Playwright MCP 는
 새 세션부터 동작합니다. 그다음 할 일(DB 반영·빌드·`/cms-파이프라인`)은 생성된 `guide/INSTALL.md` 5절에 있습니다.
