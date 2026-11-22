@@ -74,4 +74,27 @@ async function slackForm(token, method, params) {
   return data;
 }
 
-module.exports = { HOME, CONFIG_FILE, STATE_FILE, LOG_FILE, loadConfig, saveConfig, loadState, saveState, log, slack, slackForm };
+// 프로젝트 폴더 1개 = 메신저 연결 1개(Slack 채널 또는 텔레그램 대화·토픽). 새로 연결할 때 같은 폴더의 다른 연결을 지운다.
+// keep: 남길 연결 키(Slack 채널ID 또는 'tg:' + 텔레그램 대상키). 지운 연결 설명 목록을 돌려준다.
+function unlinkPath(c, projectPath, keep) {
+  const same = (p) => path.resolve(p.path) === path.resolve(projectPath);
+  const removed = [];
+  for (const [id, p] of Object.entries(c.projects || {})) if (id !== keep && same(p)) { delete c.projects[id]; removed.push(`Slack #${p.channelName || id}`); }
+  const t = c.telegram && c.telegram.projects;
+  for (const [id, p] of Object.entries(t || {})) if (`tg:${id}` !== keep && same(p)) { delete t[id]; removed.push(`텔레그램 ${p.title || id}`); }
+  return removed;
+}
+
+// 브리지 파일을 PC 설정 폴더로 복사(갱신) — 저장소의 scripts/slack·scripts/telegram 에서만 부른다
+function installBridge() {
+  fs.mkdirSync(HOME, { recursive: true });
+  const src = {
+    'bridge.js': path.join(__dirname, 'bridge.js'),
+    'lib.js': path.join(__dirname, 'lib.js'),
+    'telegram.js': path.join(__dirname, '..', 'telegram', 'telegram.js'),
+  };
+  for (const [name, from] of Object.entries(src)) fs.copyFileSync(from, path.join(HOME, name));
+  return { installed: HOME, files: Object.keys(src), start: `node "${path.join(HOME, 'bridge.js')}"` };
+}
+
+module.exports = { HOME, CONFIG_FILE, STATE_FILE, LOG_FILE, loadConfig, saveConfig, loadState, saveState, log, slack, slackForm, unlinkPath, installBridge };

@@ -13,10 +13,10 @@
 //   node slack_setup.js add-user --id U333 [--name "홍길동"] [--note "행사관리 담당"]   (저장소 루트에서 실행)
 //       허용 사용자 1명 추가 — PC 설정 + doc/07.운영/073.Slack/ 토큰 파일·README 명단(있으면) + 모든 프로젝트 채널 초대
 //   node slack_setup.js install
-//       브리지 파일(bridge.js·lib.js)을 PC 설정 폴더로 복사(갱신)
+//       브리지 파일(bridge.js·lib.js·telegram.js)을 PC 설정 폴더로 복사(갱신) — 텔레그램과 같은 브리지 하나를 쓴다
 const fs = require('fs');
 const path = require('path');
-const { HOME, CONFIG_FILE, loadConfig, saveConfig, slack } = require('./lib');
+const { HOME, CONFIG_FILE, loadConfig, saveConfig, slack, unlinkPath, installBridge } = require('./lib');
 
 function args() {
   const a = process.argv.slice(3);
@@ -121,8 +121,8 @@ async function channel() {
     }
   }
 
-  // 같은 프로젝트 폴더에 연결돼 있던 이전 채널 매핑은 지운다(폴더 1개 = 채널 1개)
-  for (const [id, p] of Object.entries(c.projects)) if (id !== ch.id && path.resolve(p.path) === projectPath) delete c.projects[id];
+  // 같은 프로젝트 폴더에 연결돼 있던 이전 연결(다른 Slack 채널·텔레그램)은 지운다(폴더 1개 = 메신저 연결 1개)
+  for (const r of unlinkPath(c, projectPath, ch.id)) notes.push(`이전 연결 해제: ${r}`);
   c.projects[ch.id] = { path: projectPath, name: o.name, abbr: o.abbr, channelName: ch.name };
   saveConfig(c);
   out({ channelId: ch.id, channelName: ch.name, projectPath, notes });
@@ -172,9 +172,7 @@ async function addUser() {
 }
 
 function install() {
-  fs.mkdirSync(HOME, { recursive: true });
-  for (const f of ['bridge.js', 'lib.js']) fs.copyFileSync(path.join(__dirname, f), path.join(HOME, f));
-  out({ installed: HOME, start: `node "${path.join(HOME, 'bridge.js')}"` });
+  out(installBridge());
 }
 
 const cmd = process.argv[2];
