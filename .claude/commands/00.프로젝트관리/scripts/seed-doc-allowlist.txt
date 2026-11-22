@@ -1,0 +1,47 @@
+# 새 프로젝트(초기프로젝트생성)로 복사할 doc/ 파일 허용 목록 — 여기에 맞는 것만 남고 나머지는 전부 빠진다.
+# 앞으로 doc/ 에 생기는 파일·폴더(검증 이력, 리포트, 계획서, 진행대장 …)는 이 목록에 없으면 자동으로 빠진다.
+#
+# 형식(doc/ 기준 상대경로, 한 줄에 하나):
+#   경로/파일        그 파일. `*` 는 `/` 를 넘지 않는 와일드카드(버전 번호가 바뀌어도 맞도록)
+#   경로/            그 폴더 아래 전부
+#   폴더만: 경로     폴더만 남긴다(안의 파일은 빠지고, 비면 .gitkeep 을 둔다)
+#   [조합,…] 규칙    그 조합(boot|cms|thymeleaf|split-react|split-vue|split-python-react|split-python-vue)에서만
+# doc/ 바로 아래 폴더(00.관리 ~ 99.기타)는 목록과 관계없이 항상 남는다(비면 .gitkeep).
+# 미리보기: node .claude/commands/00.프로젝트관리/scripts/seed_doc_filter.js --combo boot
+
+# doc 루트 — Eclipse(exERD)가 doc 폴더를 프로젝트로 연다
+.project
+
+# 02.설계 — 디비설계 기준 산출물(스킬·스크립트가 읽고 쓰는 것)
+02.설계/023.ERD/erd/cms-*.exerd
+02.설계/023.ERD/erd/공통단어정의서-v.*.xlsx
+02.설계/023.ERD/erd/공통용어사전-v.*.xdic
+02.설계/023.ERD/erd/erd-design-mode.json
+02.설계/023.ERD/erd/산출물/
+02.설계/023.ERD/exerd 설치가이드/
+
+# 02.설계 — 함께 받는 문서가 링크하는 설계서
+02.설계/025.기능설계/2026-11-18_동영상-스트리밍_설계.md
+[split-python-react,split-python-vue] 02.설계/025.기능설계/cms-python/
+
+# 03.구현 — 퍼블리싱 원본(02 에이전트·krds-hmpg.js 가 참조)
+03.구현/031.퍼블리싱/관리자/AdminLTE-master/
+03.구현/031.퍼블리싱/사용자/krds-디자인개편/
+
+# 03.구현 — 개선계획은 폴더만(계획서는 이 템플릿의 작업 이력)
+폴더만: 03.구현/032.개선계획
+
+# 03.구현 — 개발표준가이드(조합별 1개)
+[boot] 03.구현/CMS개발표준가이드-SSR(Boot)-V*.docx
+[cms] 03.구현/CMS개발표준가이드-SSR(전자정부)-V*.docx
+[thymeleaf] 03.구현/CMS개발표준가이드-SSR(Thymeleaf)-V*.docx
+[split-react] 03.구현/CMS개발표준가이드-분리형(React)-V*.docx
+[split-vue] 03.구현/CMS개발표준가이드-분리형(Vue)-V*.docx
+[split-python-react] 03.구현/CMS개발표준가이드-분리형(Python+React)-V*.docx
+[split-python-vue] 03.구현/CMS개발표준가이드-분리형(Python+Vue)-V*.docx
+
+# 04.테스트 — 사용법 문서만
+04.테스트/챗봇품질/README.md
+
+# 07.운영 — 운영 매뉴얼
+07.운영/CMS_운영매뉴얼_*.pptx
