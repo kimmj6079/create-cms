@@ -51,6 +51,8 @@ let running = null;        // { job, child, startedAt, stopped }
 const seenEvents = new Set();
 let tg = null;             // 텔레그램 클라이언트
 const pendingApprovals = new Map(); // id → { job, req, postedAt }
+// 결정을 쓴 요청 — hook 이 결정을 읽고 요청 파일을 지우기까지 잠깐 남아 있어, 그사이 다시 "승인 필요"를 올리지 않게 기억한다
+const decidedApprovals = new Set();
 
 // ── 잠금(이 PC 안에서 1개만) ─────────────────────────────────────────────
 function acquireLock() {
@@ -198,6 +200,7 @@ function writeDecision(id, decision, by, note) {
     fs.writeFileSync(path.join(APPROVAL_DIR, `${id}.decision.json`), JSON.stringify({ decision, by, note: note || '', at: new Date().toISOString() }));
   } catch (e) { log('승인 결정 쓰기 실패', id, e.message); }
   pendingApprovals.delete(id);
+  decidedApprovals.add(id);
 }
 
 // 실행 중에 1.5초마다 — hook 이 남긴 새 요청을 업무 스레드에 묻는다
@@ -205,19 +208,21 @@ async function pollApprovals() {
   if (!running) return;
   let files = [];
   try { files = fs.readdirSync(APPROVAL_DIR).filter((f) => f.endsWith('.request.json')); } catch (_) { return; }
+  // 요청 파일이 사라진(hook 이 끝난) 결정은 잊는다
+  for (const id of decidedApprovals) if (!files.includes(`${id}.request.json`)) decidedApprovals.delete(id);
   for (const f of files) {
     const id = f.replace(/\.request\.json$/, '');
-    if (pendingApprovals.has(id)) continue;
+    if (pendingApprovals.has(id) || decidedApprovals.has(id)) continue;
     let req;
     try { req = JSON.parse(fs.readFileSync(path.join(APPROVAL_DIR, f), 'utf8')); } catch (_) { continue; } // 쓰는 중
     const job = running.job;
     const a = adapters[job.via];
     pendingApprovals.set(id, { job, req, postedAt: Date.now() });
-    const how = job.via === 'slack' ? '이 스레드에 답장' : '이 메시지에 답장(reply)';
+    const how = job.via === 'slack' ? '이 스레드(또는 채널)에' : '이 대화에';
     const who = req.agentType ? ` · ${req.agentType}` : '';
     log('승인 요청', job.via, job.project.name, id, req.kind);
     await safePost(job, `🔐 ${a.bold(`승인 필요 — ${req.kind}`)}${who}\n사유: ${req.reason}\n명령:\n${a.code(maskSecrets(req.command).slice(0, 1500))}\n`
-      + `${how}으로 ${a.cmd('승인')} 또는 ${a.cmd('거절 [이유]')} — ${Math.round((req.waitSec || APPROVAL_WAIT_SEC) / 60)}분 안에 답이 없으면 거절됩니다.`);
+      + `${how} ${a.cmd('승인')} 또는 ${a.cmd('거절 [이유]')} 라고 보내 주세요(답장하지 않아도 됩니다) — ${Math.round((req.waitSec || APPROVAL_WAIT_SEC) / 60)}분 안에 답이 없으면 거절됩니다.`);
   }
 }
 setInterval(() => { pollApprovals().catch((e) => log('승인 확인 오류', e.message)); }, 1500);
@@ -227,7 +232,10 @@ async function handleApprovalReply(job) {
   const ap = APPROVE_RE.test(job.text);
   const rj = REJECT_RE.exec(job.text);
   if (!ap && !rj) return false;
-  const mine = [...pendingApprovals.entries()].filter(([, p]) => sameThread(p.job, job));
+  // 같은 업무(스레드·답장)의 요청이 우선. 없으면 같은 대화(채널·텔레그램 대화)의 요청 — 1:1 대화에서 답장 없이 "승인"만 보내도 되게.
+  // 한 번에 1건만 실행하므로 기다리는 요청은 늘 그 대화의 실행 중 업무 것이다(다른 대화의 요청에는 닿지 않는다)
+  let mine = [...pendingApprovals.entries()].filter(([, p]) => sameThread(p.job, job));
+  if (!mine.length) mine = [...pendingApprovals.entries()].filter(([, p]) => p.job.via === job.via && p.job.key === job.key);
   if (!mine.length) return false; // 기다리는 요청이 없으면 일반 메시지로
   const by = job.via === 'slack' ? job.user : `${job.userLabel}(${job.user})`;
   for (const [id] of mine) writeDecision(id, ap ? 'allow' : 'deny', by, rj && rj[3]);
