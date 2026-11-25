@@ -11,7 +11,11 @@
 // - 새 메시지 = 새 업무(세션). 이어가기 — Slack 은 스레드 답장, 텔레그램은 봇 메시지에 답장(reply) → 같은 세션 --resume.
 //   "상태"·"중단"은 Claude 없이 처리.
 // - 메신저가 둘이어도 큐는 하나다 — PC 전체에서 한 번에 1건만 실행한다(8080·Tomcat·빌드를 프로젝트끼리 공유).
-// - -p 모드라 hook 의 ask(DB 쓰기·배포·되돌릴 수 없는 git)는 자동 거부된다 → permission_denials 를 답글로 알린다.
+// - -p 모드라 hook 의 ask 는 사람에게 묻지 못하고 거부된다. 그래서 claude 에 CMS_PM_BRIDGE=1 을 넘기고
+//   · DB 쓰기 확인(check_db_write_gate)은 hook 이 승인 폴더에 요청 파일을 남기고 기다린다 → 브리지가 업무 스레드에 묻고
+//     허용 목록 사용자의 "승인"/"거절" 답을 결정 파일로 돌려준다(25분 안에 답이 없으면 거절 — hooks/lib/messenger_approval.js)
+//   · 운영 배포·되돌릴 수 없는 git(check_deploy_gate)은 묻지 않고 거부한다 — PC 터미널에서만(2026-11-25 사용자 결정)
+//   거부된 호출(permission_denials)은 답글로 알린다.
 // - 꺼져 있던 동안 온 메시지는 실행하지 않고, 시작할 때 건수만 알린다.
 // - 첨부 파일은 프로젝트의 doc/00.관리/PM/{slack|telegram}/{스레드}/받은파일/ 에 내려받아 경로를 프롬프트에 넣고,
 //   실행이 끝나면 같은 폴더의 보낼파일.txt 에 적힌 파일(프로젝트 안 경로만)을 답글로 올린 뒤 목록을 지운다.
@@ -33,6 +37,11 @@ const LOCK = path.join(HOME, 'bridge.lock');
 const PM_DIR = 'doc/00.관리/PM'; // 프로젝트 루트 기준 — PM 쓰기 범위 안
 const MAX_FILE = 200 * 1024 * 1024;
 const SCOPE_HINT = 'Slack 앱에 files:read·files:write 권한이 없으면 OAuth & Permissions 에서 추가 후 Reinstall 하세요';
+// 메신저 승인 — hook(messenger_approval.js)과 주고받는 폴더. 한 번에 1건만 실행하므로 요청은 늘 실행 중인 업무의 것이다
+const APPROVAL_DIR = path.join(HOME, 'approvals');
+const APPROVAL_WAIT_SEC = Number(process.env.CMS_PM_APPROVAL_WAIT_MIN || 25) * 60; // settings.json 의 hook timeout(1800초)보다 짧게
+const APPROVE_RE = /^(승인|허용|approve|ok|yes|y)$/i;
+const REJECT_RE = /^(거절|거부|불허|reject|deny|no|n)(\s+(.+))?$/i;
 
 let config = loadConfig();
 const state = loadState();
@@ -41,6 +50,7 @@ const queue = [];          // job: { via, key, thread, text, user, userLabel, at
 let running = null;        // { job, child, startedAt, stopped }
 const seenEvents = new Set();
 let tg = null;             // 텔레그램 클라이언트
+const pendingApprovals = new Map(); // id → { job, req, postedAt }
 
 // ── 잠금(이 PC 안에서 1개만) ─────────────────────────────────────────────
 function acquireLock() {
@@ -170,6 +180,67 @@ async function sendResultFiles(job) {
   if (problems.length) await safePost(job, `⚠ 결과 파일 일부를 올리지 못했습니다\n${problems.map((p) => '• ' + p).join('\n')}`);
 }
 
+// ── 메신저 승인 ───────────────────────────────────────────────────────────
+// 명령에 섞인 비밀번호는 가린다(-pXXX, --password=, PASSWORD=, IDENTIFIED BY '…')
+const maskSecrets = (s) => String(s)
+  .replace(/(\s-p)(\S+)/g, '$1****')
+  .replace(/(--password[= ])(\S+)/gi, '$1****')
+  .replace(/((?:PASSWORD|PASSWD|PWD)\s*[=:]\s*)(\S+)/gi, '$1****')
+  .replace(/(IDENTIFIED\s+BY\s+)('[^']*'|"[^"]*"|\S+)/gi, '$1****');
+
+function clearApprovalDir() {
+  fs.mkdirSync(APPROVAL_DIR, { recursive: true });
+  for (const f of fs.readdirSync(APPROVAL_DIR)) { try { fs.unlinkSync(path.join(APPROVAL_DIR, f)); } catch (_) {} }
+}
+
+function writeDecision(id, decision, by, note) {
+  try {
+    fs.writeFileSync(path.join(APPROVAL_DIR, `${id}.decision.json`), JSON.stringify({ decision, by, note: note || '', at: new Date().toISOString() }));
+  } catch (e) { log('승인 결정 쓰기 실패', id, e.message); }
+  pendingApprovals.delete(id);
+}
+
+// 실행 중에 1.5초마다 — hook 이 남긴 새 요청을 업무 스레드에 묻는다
+async function pollApprovals() {
+  if (!running) return;
+  let files = [];
+  try { files = fs.readdirSync(APPROVAL_DIR).filter((f) => f.endsWith('.request.json')); } catch (_) { return; }
+  for (const f of files) {
+    const id = f.replace(/\.request\.json$/, '');
+    if (pendingApprovals.has(id)) continue;
+    let req;
+    try { req = JSON.parse(fs.readFileSync(path.join(APPROVAL_DIR, f), 'utf8')); } catch (_) { continue; } // 쓰는 중
+    const job = running.job;
+    const a = adapters[job.via];
+    pendingApprovals.set(id, { job, req, postedAt: Date.now() });
+    const how = job.via === 'slack' ? '이 스레드에 답장' : '이 메시지에 답장(reply)';
+    const who = req.agentType ? ` · ${req.agentType}` : '';
+    log('승인 요청', job.via, job.project.name, id, req.kind);
+    await safePost(job, `🔐 ${a.bold(`승인 필요 — ${req.kind}`)}${who}\n사유: ${req.reason}\n명령:\n${a.code(maskSecrets(req.command).slice(0, 1500))}\n`
+      + `${how}으로 ${a.cmd('승인')} 또는 ${a.cmd('거절 [이유]')} — ${Math.round((req.waitSec || APPROVAL_WAIT_SEC) / 60)}분 안에 답이 없으면 거절됩니다.`);
+  }
+}
+setInterval(() => { pollApprovals().catch((e) => log('승인 확인 오류', e.message)); }, 1500);
+
+/** 승인·거절 답이면 처리하고 true */
+async function handleApprovalReply(job) {
+  const ap = APPROVE_RE.test(job.text);
+  const rj = REJECT_RE.exec(job.text);
+  if (!ap && !rj) return false;
+  const mine = [...pendingApprovals.entries()].filter(([, p]) => sameThread(p.job, job));
+  if (!mine.length) return false; // 기다리는 요청이 없으면 일반 메시지로
+  const by = job.via === 'slack' ? job.user : `${job.userLabel}(${job.user})`;
+  for (const [id] of mine) writeDecision(id, ap ? 'allow' : 'deny', by, rj && rj[3]);
+  log(ap ? '승인' : '거절', job.via, job.project.name, by, mine.map(([id]) => id).join(','));
+  await safePost(job, ap ? `✅ 승인했습니다(${mine.length}건) — 개발PM이 이어서 진행합니다.` : `⛔ 거절했습니다(${mine.length}건) — 그 작업은 하지 않습니다.`);
+  return true;
+}
+
+// 업무가 끝났는데 답을 못 받은 요청은 거절로 닫는다(hook 이 살아 있으면 곧바로 끝난다)
+function closeApprovals(job) {
+  for (const [id, p] of pendingApprovals) if (p.job === job) writeDecision(id, 'deny', 'bridge', '업무가 끝나 거절');
+}
+
 // ── "상태" — 진행대장 머리 줄 요약 ────────────────────────────────────────
 function ledgerStatus(projectPath, bold) {
   const dir = path.join(projectPath, 'doc', '00.관리', 'PM');
@@ -221,7 +292,11 @@ function pump() {
   log('실행', job.via, project.name, sessionId ? `resume ${sessionId}` : '새 세션', JSON.stringify(job.text.slice(0, 80)));
   let child;
   try {
-    child = spawn(CLAUDE, args, { cwd: project.path, windowsHide: true });
+    child = spawn(CLAUDE, args, {
+      cwd: project.path, windowsHide: true,
+      // 확인 hook 이 메신저 실행임을 알고 승인을 묻거나(DB 쓰기) 거부한다(운영 배포) — hooks/lib/messenger_approval.js
+      env: { ...process.env, CMS_PM_BRIDGE: '1', CMS_PM_APPROVAL_DIR: APPROVAL_DIR, CMS_PM_APPROVAL_WAIT_SEC: String(APPROVAL_WAIT_SEC) },
+    });
   } catch (e) {
     safePost(job, `❌ claude 실행 실패: ${e.message}`);
     return pump();
@@ -236,6 +311,7 @@ function pump() {
 
   child.on('close', async (code) => {
     clearTimeout(timer);
+    closeApprovals(job);
     const stopped = running && running.stopped;
     running = null;
     let r = null;
@@ -251,7 +327,7 @@ function pump() {
     else {
       msg = (r.is_error ? '❌ ' : '') + (r.result || '(응답 없음)');
       const denials = (r.permission_denials || []).map((d) => `• ${d.tool_name}: ${(d.tool_input && (d.tool_input.command || d.tool_input.file_path)) || ''}`.slice(0, 300));
-      if (denials.length) msg += `\n\n⚠ ${a.bold(`${a.label} 실행에서는 확인이 필요한 작업이 자동 거부됐습니다`)} — PC 터미널에서 ${a.cmd('개발PM')} 으로 이어서 처리하세요.\n${denials.join('\n')}`;
+      if (denials.length) msg += `\n\n⚠ ${a.bold('거부된 작업')} — 운영 배포·되돌릴 수 없는 git 은 ${a.label} 에서 하지 않고, DB 쓰기는 승인을 받지 못하면 거부됩니다. PC 터미널에서 ${a.cmd('개발PM')} 으로 이어서 처리하세요.\n${denials.join('\n')}`;
     }
     log('종료', job.via, project.name, `code=${code}`, r ? `cost=$${(r.total_cost_usd || 0).toFixed(2)}` : '');
     await safePost(job, msg);
@@ -269,6 +345,7 @@ async function dispatch(job, files) {
     for (let i = queue.length - 1; i >= 0; i--) if (sameThread(queue[i], job)) queue.splice(i, 1);
     return safePost(job, before !== queue.length ? '대기열에서 뺐습니다.' : '여기서 실행 중인 업무가 없습니다.');
   }
+  if (!files.length && await handleApprovalReply(job)) return;
   if (running && sameThread(running.job, job)) {
     return safePost(job, '⏳ 이 업무가 아직 실행 중입니다. 끝난 뒤 답장해 주세요("중단"으로 멈출 수 있습니다).');
   }
@@ -411,6 +488,7 @@ async function main() {
   if (!slackOn && !tgOn) { console.error(`메신저 설정이 없습니다 — /slack-연동 또는 /telegram-연동 으로 설정하세요 (${HOME})`); process.exit(1); }
   if (slackOn && typeof WebSocket === 'undefined') { console.error('Slack 연결에는 Node 22 이상이 필요합니다(내장 WebSocket).'); process.exit(1); }
   acquireLock();
+  clearApprovalDir(); // 지난 실행에서 남은 요청·결정 파일
   log(`브리지 시작 — Slack ${slackOn ? `채널 ${Object.keys(config.projects).length}개` : '꺼짐'}, 텔레그램 ${tgOn ? `연결 ${Object.keys(t.projects || {}).length}개` : '꺼짐'}`);
   if (slackOn) { await reportMissedSlack(); connectSlack().catch(retrySlack); }
   if (tgOn) startTelegram().catch(retryTelegram);
