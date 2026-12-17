@@ -11,6 +11,8 @@
 
 # doc 루트 — Eclipse(exERD)가 doc 폴더를 프로젝트로 연다
 .project
+# doc 루트 — 산출물 배치 규칙(check_doc_layout.js 가 가리킨다)
+README.md
 
 # 02.설계 — 디비설계 기준 산출물(스킬·스크립트가 읽고 쓰는 것)
 02.설계/023.ERD/erd/cms-*.exerd
@@ -20,9 +22,12 @@
 02.설계/023.ERD/erd/산출물/
 02.설계/023.ERD/exerd 설치가이드/
 
+# 02.설계 — UI/UX 표준 가이드(감리·교육용, 사용자·관리자 공통)
+02.설계/026.UIUX표준/CMS_UIUX표준가이드_v*.pptx
+
 # 02.설계 — 함께 받는 문서가 링크하는 설계서
 02.설계/025.기능설계/2026-11-18_동영상-스트리밍_설계.md
-[split-python-react,split-python-vue] 02.설계/025.기능설계/cms-python/
+[split-python-react,split-python-vue] 02.설계/025.기능설계/2026-10-15_cms-python-백엔드_설계.md
 
 # 03.구현 — 퍼블리싱 원본(02 에이전트·krds-hmpg.js 가 참조)
 03.구현/031.퍼블리싱/관리자/AdminLTE-master/
@@ -32,16 +37,16 @@
 폴더만: 03.구현/032.개선계획
 
 # 03.구현 — 개발표준가이드(조합별 1개)
-[boot] 03.구현/CMS개발표준가이드-SSR(Boot)-V*.docx
-[cms] 03.구현/CMS개발표준가이드-SSR(전자정부)-V*.docx
-[thymeleaf] 03.구현/CMS개발표준가이드-SSR(Thymeleaf)-V*.docx
-[split-react] 03.구현/CMS개발표준가이드-분리형(React)-V*.docx
-[split-vue] 03.구현/CMS개발표준가이드-분리형(Vue)-V*.docx
-[split-python-react] 03.구현/CMS개발표준가이드-분리형(Python+React)-V*.docx
-[split-python-vue] 03.구현/CMS개발표준가이드-분리형(Python+Vue)-V*.docx
+[boot] 03.구현/033.개발표준가이드/CMS개발표준가이드-SSR(Boot)-V*.docx
+[cms] 03.구현/033.개발표준가이드/CMS개발표준가이드-SSR(전자정부)-V*.docx
+[thymeleaf] 03.구현/033.개발표준가이드/CMS개발표준가이드-SSR(Thymeleaf)-V*.docx
+[split-react] 03.구현/033.개발표준가이드/CMS개발표준가이드-분리형(React)-V*.docx
+[split-vue] 03.구현/033.개발표준가이드/CMS개발표준가이드-분리형(Vue)-V*.docx
+[split-python-react] 03.구현/033.개발표준가이드/CMS개발표준가이드-분리형(Python+React)-V*.docx
+[split-python-vue] 03.구현/033.개발표준가이드/CMS개발표준가이드-분리형(Python+Vue)-V*.docx
 
 # 04.테스트 — 사용법 문서만
-04.테스트/챗봇품질/README.md
+04.테스트/043.챗봇품질/README.md
 
 # 07.운영 — 운영 매뉴얼
-07.운영/CMS_운영매뉴얼_*.pptx
+07.운영/074.운영매뉴얼/CMS_운영매뉴얼_*.pptx

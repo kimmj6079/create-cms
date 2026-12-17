@@ -17,9 +17,9 @@
 //   · 운영 배포·되돌릴 수 없는 git(check_deploy_gate)은 묻지 않고 거부한다 — PC 터미널에서만(2026-11-25 사용자 결정)
 //   거부된 호출(permission_denials)은 답글로 알린다.
 // - 꺼져 있던 동안 온 메시지는 실행하지 않고, 시작할 때 건수만 알린다.
-// - 첨부 파일은 프로젝트의 doc/00.관리/PM/{slack|telegram}/{스레드}/받은파일/ 에 내려받아 경로를 프롬프트에 넣고,
+// - 첨부 파일은 프로젝트의 doc/00.관리/008.PM/{slack|telegram}/{스레드}/받은파일/ 에 내려받아 경로를 프롬프트에 넣고,
 //   실행이 끝나면 같은 폴더의 보낼파일.txt 에 적힌 파일(프로젝트 안 경로만)을 답글로 올린 뒤 목록을 지운다.
-//   PM 은 Bash 가 없어 파일을 복사할 수 없지만 doc/00.관리/PM/ 아래 목록은 쓸 수 있으므로 "경로 목록" 방식이다.
+//   PM 은 Bash 가 없어 파일을 복사할 수 없지만 doc/00.관리/008.PM/ 아래 목록은 쓸 수 있으므로 "경로 목록" 방식이다.
 // - 같은 Slack 앱·텔레그램 봇에 브리지가 두 개 붙으면 메시지가 나뉘거나(Slack) 409 로 막히므로(텔레그램)
 //   PC 안에서는 잠금 파일로 1개만 띄운다(다른 PC·서버와의 중복은 막지 못한다 — 옮기면 이쪽 브리지를 끈다).
 const fs = require('fs');
@@ -34,7 +34,9 @@ const CLAUDE = process.env.CMS_PM_CLAUDE || 'claude';
 const MAX_RUN_MS = Number(process.env.CMS_PM_MAX_RUN_MIN || 360) * 60 * 1000; // 기본 6시간
 const CHUNK = 3500; // 메시지 1건 길이(Slack 권장 4000·텔레그램 한도 4096 아래)
 const LOCK = path.join(HOME, 'bridge.lock');
-const PM_DIR = 'doc/00.관리/PM'; // 프로젝트 루트 기준 — PM 쓰기 범위 안
+// 프로젝트 루트 기준 — PM 쓰기 범위 안. 브리지 하나가 여러 프로젝트를 맡으므로, 번호를 붙이기 전(2026-12-17)에 만든 프로젝트는 옛 폴더를 쓴다
+const pmDir = (projectPath) =>
+  ['doc/00.관리/008.PM', 'doc/00.관리/PM'].find((d) => fs.existsSync(path.join(projectPath, d))) || 'doc/00.관리/008.PM';
 const MAX_FILE = 200 * 1024 * 1024;
 const SCOPE_HINT = 'Slack 앱에 files:read·files:write 권한이 없으면 OAuth & Permissions 에서 추가 후 Reinstall 하세요';
 // 메신저 승인 — hook(messenger_approval.js)과 주고받는 폴더. 한 번에 1건만 실행하므로 요청은 늘 실행 중인 업무의 것이다
@@ -143,7 +145,7 @@ const adapters = {
 const safePost = (job, text) => adapters[job.via].post(job, text).catch((e) => log('게시 실패', job.via, job.key, e.message));
 
 // ── 첨부 파일 받기·결과 파일 올리기 ─────────────────────────────────────
-const threadDir = (job) => path.join(job.project.path, PM_DIR, adapters[job.via].dir, String(job.thread));
+const threadDir = (job) => path.join(job.project.path, pmDir(job.project.path), adapters[job.via].dir, String(job.thread));
 const rel = (project, abs) => path.relative(project.path, abs).split(path.sep).join('/');
 
 // files: [{ name, get: async () => Buffer }]
@@ -251,7 +253,7 @@ function closeApprovals(job) {
 
 // ── "상태" — 진행대장 머리 줄 요약 ────────────────────────────────────────
 function ledgerStatus(projectPath, bold) {
-  const dir = path.join(projectPath, 'doc', '00.관리', 'PM');
+  const dir = path.join(projectPath, pmDir(projectPath));
   if (!fs.existsSync(dir)) return '진행대장이 없습니다.';
   const files = fs.readdirSync(dir).filter((f) => f.endsWith('_진행현황.md'))
     .map((f) => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t).slice(0, 5);
@@ -292,7 +294,7 @@ function pump() {
   const sessionId = state.threads[key] && state.threads[key].sessionId;
   const args = ['-p', '--agent', AGENT, '--output-format', 'json'];
   if (sessionId) args.push('--resume', sessionId);
-  const outList = `${PM_DIR}/${a.dir}/${job.thread}/보낼파일.txt`;
+  const outList = `${pmDir(job.project.path)}/${a.dir}/${job.thread}/보낼파일.txt`;
   const prompt = `${a.header(job)}\n\n${job.text || '(본문 없음 — 파일만 첨부)'}`
     + (job.attachments.length ? `\n\n[첨부 파일] 브리지가 프로젝트 루트 기준 아래 경로에 저장했다:\n${job.attachments.map((x) => '- ' + x).join('\n')}` : '')
     + `\n\n[결과 파일] ${a.label} 으로 돌려보낼 파일이 있으면 프로젝트 루트 기준 경로를 한 줄에 하나씩 ${outList} 에 적고 턴을 끝낸다 — 브리지가 이 대화에 올린다.`;

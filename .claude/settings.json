@@ -37,6 +37,8 @@
       "mcp__claude_ai_Claude_Docs",
       "mcp__claude_design__list_files",
       "mcp__claude_design__read_file",
+      "mcp__claude-artifacts__read_artifact",
+      "mcp__claude-artifacts__guide",
       "Glob",
       "Grep",
       "Read",
